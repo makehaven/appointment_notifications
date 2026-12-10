@@ -194,6 +194,43 @@ class AppointmentNotificationsCronTest extends KernelTestBase {
   }
 
   /**
+   * A request nobody accepted sends no "scheduled" email and no feedback ask.
+   */
+  public function testUnacceptedRequestsSendNothing(): void {
+    $now = strtotime('2026-09-10 19:00:00 UTC');
+    $clock = $this->createMock(TimeInterface::class);
+    $clock->method('getRequestTime')->willReturn($now);
+    $clock->method('getCurrentTime')->willReturn($now);
+    $this->container->set('datetime.time', $clock);
+    \Drupal::configFactory()->getEditable('system.date')->set('timezone.default', 'America/New_York')->save();
+    \Drupal::configFactory()->getEditable('system.mail')->set('interface.default', 'test_mail_collector')->save();
+    \Drupal::configFactory()->getEditable('appointment_notifications.settings')
+      ->set('development_mode', FALSE)->set('email_logging', FALSE)
+      ->set('reminder_enabled', FALSE)->set('calendar_invites_enabled', FALSE)->save();
+
+    // Created as requests, in the past so the feedback pass would pick them up.
+    $this->feedbackAppointment($now - 1800, ['field_appointment_status' => 'requested']);
+    $this->feedbackAppointment($now - 1800, ['field_appointment_status' => 'declined']);
+    $this->assertSame([], \Drupal::state()->get('system.test_mail_collector', []));
+
+    // An accepted private session is closed out on its class event instead.
+    $private = $this->feedbackAppointment($now - 1800, [
+      'field_appointment_status' => 'requested',
+      'field_appointment_purpose' => 'private_session',
+    ]);
+    $private->set('field_appointment_status', 'scheduled')->save();
+
+    appointment_notifications_cron();
+    $this->assertSame([], \Drupal::state()->get('system.test_mail_collector', []));
+
+    // The ordinary case still asks for feedback.
+    $this->feedbackAppointment($now - 1800);
+    \Drupal::state()->set('system.test_mail_collector', []);
+    appointment_notifications_cron();
+    $this->assertCount(1, \Drupal::state()->get('system.test_mail_collector', []));
+  }
+
+  /**
    * Failed mail can catch up after a missed day, but not beyond three days.
    */
   public function testFeedbackRetryAndLock(): void {

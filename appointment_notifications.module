@@ -12,6 +12,12 @@ use Drupal\Component\Utility\Crypt;
 function appointment_notifications_entity_insert(Drupal\Core\Entity\EntityInterface $entity) {
   // Ensure the entity is of type 'node' and the content type is 'appointment'.
   if ($entity instanceof \Drupal\node\Entity\Node && $entity->bundle() === 'appointment') {
+    // A request is not scheduled until the host accepts it, and
+    // appointment_on_request sends its own emails at each step.
+    if (_appointment_notifications_never_agreed($entity)) {
+      return;
+    }
+
     // Send email to the attending member (author).
     _appointment_notifications_send_email($entity, 'member_scheduled');
 
@@ -336,6 +342,17 @@ function _appointment_notifications_cancel_audience(?string $audience = NULL): s
     $current = $audience;
   }
   return $current;
+}
+
+/**
+ * Whether an appointment is a request the host has not accepted.
+ *
+ * On-request appointments start as 'requested' and become 'scheduled' when
+ * the host accepts, or 'declined'.
+ */
+function _appointment_notifications_never_agreed(Node $entity): bool {
+  $status_value = $entity->hasField('field_appointment_status') ? (string) $entity->get('field_appointment_status')->value : '';
+  return in_array($status_value, ['requested', 'declined'], TRUE);
 }
 
 /**
@@ -1541,6 +1558,12 @@ function _appointment_notifications_process_feedback(): void {
     $sent = $state->get('appointment_notifications.sent.feedback', []);
     foreach (Node::loadMultiple($ids) as $node) {
       if (isset($sent[$node->id()]) || _appointment_notifications_is_canceled($node)) {
+        continue;
+      }
+      // A request that was never accepted did not happen. A private session
+      // is closed out on its class event, not here.
+      if (_appointment_notifications_never_agreed($node)
+        || ($node->hasField('field_appointment_purpose') && (string) $node->get('field_appointment_purpose')->value === 'private_session')) {
         continue;
       }
       if ($node->hasField('field_appointment_feedback') && trim((string) $node->get('field_appointment_feedback')->value) !== '') {
