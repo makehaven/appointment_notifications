@@ -934,7 +934,9 @@ function _appointment_notifications_convert_smartdate_value($value, string $time
     $date = new \DateTimeImmutable('@' . $timestamp);
     return $date->setTimezone(new \DateTimeZone($timezone));
   }
-  return new \DateTimeImmutable($value, new \DateTimeZone($timezone));
+  // An explicit ISO offset overrides the constructor's timezone argument.
+  $zone = new \DateTimeZone($timezone);
+  return (new \DateTimeImmutable($value, $zone))->setTimezone($zone);
 }
 
 /**
